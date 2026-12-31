@@ -1,0 +1,9 @@
+/out/
+/sourcemap.json
+*.rbxl
+*.rbxlx
+*.rbxl.lock
+*.rbxlx.lock
+
+/.zed/
+.DS_Store
