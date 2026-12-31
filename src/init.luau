@@ -37,10 +37,6 @@ local function attributes(object: Instance)
 	return if next(values) then values else nil
 end
 
-local function source(object: LuaSourceContainer): string
-	return decompile(object)
-end
-
 local function isScript(class: string)
 	return class == "Script" or class == "LocalScript" or class == "ModuleScript"
 end
@@ -100,7 +96,7 @@ local function schema(class: string, report: (string) -> ())
 	fields.Tags = { name = "Tags", get = tags }
 	fields.AttributesSerialize = { name = "Attributes", get = attributes }
 	if isScript(class) then
-		fields.Source = { name = "Source", get = source }
+		fields.Source = { name = "Source" }
 	elseif class == "WeldConstraint" then
 		fields.State = { name = "Enabled", engine = "int", get = weldState }
 		fields.CFrame0 = { name = "CFrame0", get = weldOffset }
@@ -136,7 +132,7 @@ local function readSources(group: Group, values, report, progress)
 	local count = #group.objects
 	local large = count >= 128
 	local startTime = os.clock()
-	local started, completed, failed = 0, 0, 0
+	local started, completed, failed, missing = 0, 0, 0, 0
 	local waiting: thread?
 	local failures = {}
 	local function worker()
@@ -144,9 +140,12 @@ local function readSources(group: Group, values, report, progress)
 			-- Claim the slot before the getter yields. Results can arrive out of order.
 			started += 1
 			local i = started
-			local ok, value = pcall(source, group.objects[i])
+			local ok, value = pcall(decompile, group.objects[i])
 			if ok and type(value) == "string" then
 				values[i] = value
+			elseif not ok and group.class == "Script" and tostring(value):lower():match("the script has no code%.?$") then
+				values[i] = ""
+				missing += 1
 			else
 				values[i] = false
 				failed += 1
@@ -174,6 +173,9 @@ local function readSources(group: Group, values, report, progress)
 		local elapsed = math.round((os.clock() - startTime) * 1000)
 		print(`[dotrbxl] {group.class}.Source {completed}/{count} in {elapsed} ms ({failed} failed)`)
 	end
+	if missing > 0 then
+		print(`[dotrbxl] Using empty Source for {missing}/{count} scripts where decompile reported no code`)
+	end
 	if failed > 0 then
 		for i, object in group.objects do
 			if not values[i] then
@@ -190,7 +192,7 @@ local function readProperties(group: Group, emit, report, progress)
 	local values: { any } = table.create(count)
 	for savedName, field in group.fields do
 		local kind
-		if field.get == source then
+		if savedName == "Source" and isScript(group.class) then
 			kind = readSources(group, values, report, progress)
 		else
 			local get, name = field.get or read, field.name
