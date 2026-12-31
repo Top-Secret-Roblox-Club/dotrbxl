@@ -128,13 +128,12 @@ local function describe(object: Instance)
 	return if ok then name else tostring(object)
 end
 
-local function readSources(group: Group, values, report, progress)
+local function readSources(group: Group, values, progress)
 	local count = #group.objects
 	local large = count >= 128
 	local startTime = os.clock()
-	local started, completed, failed, missing = 0, 0, 0, 0
+	local started, completed, failed = 0, 0, 0
 	local waiting: thread?
-	local failures = {}
 	local function worker()
 		while started < count do
 			-- Claim the slot before the getter yields. Results can arrive out of order.
@@ -143,13 +142,9 @@ local function readSources(group: Group, values, report, progress)
 			local ok, value = pcall(decompile, group.objects[i])
 			if ok and type(value) == "string" then
 				values[i] = value
-			elseif not ok and group.class == "Script" and tostring(value):lower():match("the script has no code%.?$") then
-				values[i] = ""
-				missing += 1
 			else
-				values[i] = false
+				values[i] = "-- Failed to decompile"
 				failed += 1
-				failures[i] = if ok then "Unavailable" else value
 			end
 			completed += 1
 			if completed == count then
@@ -169,21 +164,11 @@ local function readSources(group: Group, values, report, progress)
 		coroutine.yield()
 	end
 
-	if large then
+	if large or failed > 0 then
 		local elapsed = math.round((os.clock() - startTime) * 1000)
 		print(`[dotrbxl] {group.class}.Source {completed}/{count} in {elapsed} ms ({failed} failed)`)
 	end
-	if missing > 0 then
-		print(`[dotrbxl] Using empty Source for {missing}/{count} scripts where decompile reported no code`)
-	end
-	if failed > 0 then
-		for i, object in group.objects do
-			if not values[i] then
-				report(describe(object) .. ".Source: " .. tostring(failures[i]))
-			end
-		end
-	end
-	return if failed < count then "string" else nil
+	return "string"
 end
 
 local function readProperties(group: Group, emit, report, progress)
@@ -193,7 +178,7 @@ local function readProperties(group: Group, emit, report, progress)
 	for savedName, field in group.fields do
 		local kind
 		if savedName == "Source" and isScript(group.class) then
-			kind = readSources(group, values, report, progress)
+			kind = readSources(group, values, progress)
 		else
 			local get, name = field.get or read, field.name
 			local sample
